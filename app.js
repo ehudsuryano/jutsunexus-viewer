@@ -45,6 +45,7 @@ const ICONS = {
   link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
   youtube: 'M21.58 7.19c-.23-.86-.91-1.54-1.77-1.77C18.25 5 12 5 12 5s-6.25 0-7.81.42c-.86.23-1.54.91-1.77 1.77C2 8.75 2 12 2 12s0 3.25.42 4.81c.23.86.91 1.54 1.77 1.77C5.75 19 12 19 12 19s6.25 0 7.81-.42c.86-.23 1.54-.91 1.77-1.77C22 15.25 22 12 22 12s0-3.25-.42-4.81zM10 15V9l5.2 3L10 15z',
   doc: 'M6 2c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z',
+  bookmark: 'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z',
   zip: 'M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-2 6h-2v2h2v2h-2v2h-2v-2h2v-2h-2v-2h2v-2h-2V8h2v2h2v2z',
 };
 function icon(name, size = 24) {
@@ -662,6 +663,23 @@ function mediaTile(m, onOpen) {
   return tile;
 }
 
+// --- video markers (same data as the app: media `markers: [{ id, timeMs, note }]`) ------------
+
+/** Drops anything malformed and sorts by time, as the app does. */
+function cleanMarkers(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((x) => x && typeof x.timeMs === 'number' && Number.isFinite(x.timeMs) && x.timeMs >= 0)
+    .map((x, i) => ({ id: typeof x.id === 'string' && x.id ? x.id : `m${i}`, timeMs: Math.round(x.timeMs), note: typeof x.note === 'string' ? x.note.trim() : '' }))
+    .sort((a, b) => a.timeMs - b.timeMs);
+}
+
+/** Milliseconds -> "m:ss". */
+function formatClock(ms) {
+  const s = Math.floor(Math.max(0, ms) / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 // --- lightbox --------------------------------------------------------------------------------
 
 const $lightbox = document.getElementById('lightbox');
@@ -680,7 +698,30 @@ async function showLightboxItem() {
   const url = await urlFor(m.zipEntry, type);
   if (!url) { $stage.replaceChildren(h('p', { class: 'muted' }, 'Missing from package')); return; }
   if (m.type === 'VIDEO') {
-    $stage.replaceChildren(h('video', { src: url, controls: true, playsinline: true, autoplay: true }));
+    const video = h('video', { src: url, controls: true, playsinline: true, autoplay: true });
+    const markers = cleanMarkers(m.markers);
+    if (!markers.length) { $stage.replaceChildren(video); return; }
+    // Markers the sender pinned on this clip: chips to jump to each moment, and the note shown
+    // over the picture for a few seconds as the clip passes it (as in the app).
+    const note = h('div', { class: 'lb-note', hidden: true });
+    const chips = h('div', { class: 'lb-markers' }, ...markers.map((mk) => h('button', {
+      class: 'lb-mchip', type: 'button', title: mk.note,
+      onclick: () => { video.currentTime = mk.timeMs / 1000; },
+    }, h('b', {}, formatClock(mk.timeMs)), mk.note ? h('span', { dir: 'auto' }, mk.note.length > 32 ? `${mk.note.slice(0, 31)}…` : mk.note) : null)));
+    video.addEventListener('timeupdate', () => {
+      const now = video.currentTime * 1000;
+      const windowMs = Math.max(800, 3000 * (video.playbackRate || 1));
+      let found = null;
+      for (const mk of markers) { if (mk.timeMs <= now + 50) found = mk; else break; }
+      const show = !!(found && found.note && now - found.timeMs <= windowMs);
+      if (show && note.dataset.id !== found.id) {
+        fill(note, icon('bookmark', 16), h('span', { dir: 'auto' }, found.note));
+        note.dataset.id = found.id;
+      }
+      if (!show) note.dataset.id = '';
+      note.hidden = !show;
+    });
+    $stage.replaceChildren(h('div', { class: 'lb-videowrap' }, h('div', { class: 'lb-videobox' }, video, note), chips));
   } else if (m.type === 'IMAGE') {
     $stage.replaceChildren(h('img', { src: url, alt: m.fileName }));
   } else {
