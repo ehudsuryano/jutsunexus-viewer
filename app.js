@@ -253,6 +253,159 @@ async function entryBlob(src, entry, type) {
   throw new Error(`Unsupported compression in ${entry.name}`);
 }
 
+// --- H.264 level fix --------------------------------------------------------------------------
+// Clips compressed by the Android app before 1.9.4 are labelled H.264 level 6.0 (the phone's
+// encoder picked it), whatever their size. iPhones refuse any level above 5.2 outright ("Error 4"),
+// though the picture is well within what they decode. The level is only a label: one byte in the
+// avcC box and one in the SPS it carries, both inside `moov`. A video is played from a copy with
+// those bytes set to the lowest level it really fits; the copy is the old file's slices around a
+// patched `moov` (tens of KB), so nothing large is read or held in memory.
+// Same logic as avcfix.js in the web app and AvcLevelFix.kt in the Android app.
+
+const AVC_MAX_PLAYABLE_LEVEL = 52;
+/** [level_idc, MaxMBPS, MaxFS, MaxDpbMbs, max bit/s for High profile] (H.264 Tables A-1, A-2). */
+const AVC_LEVELS = [
+  [31, 108000, 3600, 18000, 17.5e6],
+  [40, 245760, 8192, 32768, 25e6],
+  [51, 983040, 36864, 184320, 300e6],
+  [52, 2073600, 36864, 184320, 300e6],
+];
+
+const fourccAt = (b, i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+const be16 = (b, i) => (b[i] << 8) | b[i + 1];
+const be32 = (b, i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+const blobBytes = async (blob, start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer());
+
+/** { start, end } of a top-level MP4 box, reading only box headers. */
+async function topBox(blob, type) {
+  let off = 0;
+  for (let n = 0; n < 64 && off + 8 <= blob.size; n++) {
+    const hd = await blobBytes(blob, off, Math.min(blob.size, off + 16));
+    let len = be32(hd, 0);
+    let hdr = 8;
+    if (len === 1) {
+      if (hd.length < 16) return null;
+      len = be32(hd, 8) * 4294967296 + be32(hd, 12);
+      hdr = 16;
+    } else if (len === 0) {
+      len = blob.size - off;
+    }
+    if (len < hdr) return null;
+    if (fourccAt(hd, 4) === type) return { start: off, end: off + len };
+    off += len;
+  }
+  return null;
+}
+
+/**
+ * The lowest level whose limits the video stays within (frame size at up to 60 fps, the average
+ * bitrate with 2x headroom, every declared reference frame plus one and never fewer than 5), or 0
+ * when none up to 5.2 fits — then the label is honest and stays.
+ */
+function avcLevelFor(width, height, bitsPerSecond, refFrames) {
+  const mbs = Math.ceil(width / 16) * Math.ceil(height / 16);
+  if (!mbs) return 0;
+  const frames = Math.max(5, refFrames + 1);
+  for (const [level, maxMbps, maxFs, maxDpb, maxBr] of AVC_LEVELS) {
+    const dpbFrames = Math.min(Math.floor(maxDpb / mbs), 16);
+    if (mbs <= maxFs && mbs * 60 <= maxMbps && dpbFrames >= frames && bitsPerSecond * 2 <= maxBr) return level;
+  }
+  return 0;
+}
+
+/** max_num_ref_frames from an SPS NAL unit, or 16 when it can't be read. */
+function spsRefFrames(nal) {
+  try {
+    const rbsp = [];
+    for (let i = 1; i < nal.length; i++) {
+      if (i >= 3 && nal[i] === 3 && nal[i - 1] === 0 && nal[i - 2] === 0) continue;
+      rbsp.push(nal[i]);
+    }
+    let bit = 24;
+    const u1 = () => { const v = (rbsp[bit >> 3] >> (7 - (bit & 7))) & 1; bit++; return v; };
+    const ue = () => {
+      let zeros = 0;
+      while (u1() === 0) { if (++zeros > 31) throw new Error('bad ue'); }
+      let v = 0;
+      for (let k = 0; k < zeros; k++) v = v * 2 + u1();
+      return 2 ** zeros - 1 + v;
+    };
+    const profile = rbsp[0];
+    ue();
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+      if (ue() === 3) u1();
+      ue(); ue(); u1();
+      if (u1()) return 16;
+    }
+    ue();
+    const pocType = ue();
+    if (pocType === 0) ue();
+    else if (pocType === 1) {
+      u1(); ue(); ue();
+      for (let k = 0, n = ue(); k < n; k++) ue();
+    }
+    const refs = ue();
+    return refs >= 0 && refs <= 16 ? refs : 16;
+  } catch {
+    return 16;
+  }
+}
+
+/** The video relabelled to a level iPhones accept, or null when it needs nothing. Never throws. */
+async function relabelledVideo(blob) {
+  try {
+    if (!blob || blob.size < 16) return null;
+    const moov = await topBox(blob, 'moov');
+    if (!moov || moov.end - moov.start > 16 * 1024 * 1024) return null;
+    const b = await blobBytes(blob, moov.start, moov.end);
+    let seconds = 0;
+    for (let i = 4; i + 36 <= b.length; i++) {
+      if (b[i] !== 0x6d || fourccAt(b, i) !== 'mvhd') continue;
+      const v1 = b[i + 4] === 1;
+      const scale = v1 ? be32(b, i + 24) : be32(b, i + 16);
+      const dur = v1 ? be32(b, i + 28) * 4294967296 + be32(b, i + 32) : be32(b, i + 20);
+      seconds = scale ? dur / scale : 0;
+      break;
+    }
+    const bitsPerSecond = seconds > 0 ? (blob.size * 8) / seconds : 0;
+    let changed = false;
+    for (let i = 4; i + 4 <= b.length; i++) {
+      if (b[i] !== 0x61 || fourccAt(b, i) !== 'avc1') continue;
+      const entryEnd = i - 4 + be32(b, i - 4);
+      if (entryEnd > b.length || entryEnd < i + 82) continue;
+      const width = be16(b, i + 28);
+      const height = be16(b, i + 30);
+      for (let j = i + 82; j + 4 <= entryEnd; j++) {
+        if (b[j] !== 0x61 || fourccAt(b, j) !== 'avcC') continue;
+        const p = j + 4;
+        if (b[p] !== 1 || b[p + 3] <= AVC_MAX_PLAYABLE_LEVEL) break;
+        const at = [p + 3];
+        let refFrames = 0;
+        let s = p + 6;
+        for (let k = 0, n = b[p + 5] & 0x1f; k < n && s + 2 <= entryEnd; k++) {
+          const len = be16(b, s);
+          if (len >= 4 && s + 2 + len <= entryEnd) {
+            at.push(s + 5);
+            refFrames = Math.max(refFrames, spsRefFrames(b.subarray(s + 2, s + 2 + len)));
+          }
+          s += 2 + len;
+        }
+        if (at.length === 1) refFrames = 16;
+        const level = avcLevelFor(width, height, bitsPerSecond, refFrames);
+        if (level) {
+          for (const a of at) if (b[a] > AVC_MAX_PLAYABLE_LEVEL) b[a] = level;
+          changed = true;
+        }
+        break;
+      }
+    }
+    if (!changed) return null;
+    return new Blob([blob.slice(0, moov.start), b, blob.slice(moov.end)], { type: blob.type || 'video/mp4' });
+  } catch {
+    return null;
+  }
+}
+
 // --- state ------------------------------------------------------------------------------------
 
 const $main = document.getElementById('main');
@@ -265,12 +418,37 @@ const $fileInput = document.getElementById('file-input');
 let pkg = null;
 /** Object URLs handed out for the open package; revoked when another one is opened. */
 let objectUrls = new Map();
+/** Videos relabelled for playback (see the level fix above): entry name -> the relabelled Blob. */
+let relabelled = new Map();
+/** URLs replaced by a whole copy, revoked with the rest. */
+let staleUrls = [];
 
 async function urlFor(entryName, type) {
   if (objectUrls.has(entryName)) return objectUrls.get(entryName);
   const entry = pkg.entries.get(entryName);
   if (!entry) return null;
-  const url = URL.createObjectURL(await entryBlob(pkg.source, entry, type));
+  let blob = await entryBlob(pkg.source, entry, type);
+  if (/^video\//.test(type || '')) {
+    const fixed = await relabelledVideo(blob);
+    if (fixed) { blob = fixed; relabelled.set(entryName, fixed); }
+  }
+  if (objectUrls.has(entryName)) return objectUrls.get(entryName); // a concurrent call got there first
+  const url = URL.createObjectURL(blob);
+  objectUrls.set(entryName, url);
+  return url;
+}
+
+/**
+ * For a relabelled video that still fails to load: the same bytes as one block in memory, in case
+ * a browser won't play a Blob stitched from slices. Null when there is nothing to retry.
+ */
+async function wholeCopyUrl(entryName) {
+  const fixed = relabelled.get(entryName);
+  if (!fixed) return null;
+  relabelled.delete(entryName); // one retry
+  const url = URL.createObjectURL(new Blob([await fixed.arrayBuffer()], { type: fixed.type }));
+  // The old URL stays valid: a thumbnail may still be showing it. It goes with the package.
+  staleUrls.push(objectUrls.get(entryName));
   objectUrls.set(entryName, url);
   return url;
 }
@@ -278,6 +456,9 @@ async function urlFor(entryName, type) {
 function releaseUrls() {
   for (const url of objectUrls.values()) URL.revokeObjectURL(url);
   objectUrls = new Map();
+  relabelled = new Map();
+  for (const url of staleUrls) if (url) URL.revokeObjectURL(url);
+  staleUrls = [];
 }
 
 function guessMime(name) {
@@ -699,6 +880,10 @@ async function showLightboxItem() {
   if (!url) { $stage.replaceChildren(h('p', { class: 'muted' }, 'Missing from package')); return; }
   if (m.type === 'VIDEO') {
     const video = h('video', { src: url, controls: true, playsinline: true, autoplay: true });
+    video.addEventListener('error', async () => {
+      const retry = await wholeCopyUrl(m.zipEntry).catch(() => null);
+      if (retry && video.isConnected) video.src = retry;
+    });
     const markers = cleanMarkers(m.markers);
     if (!markers.length) { $stage.replaceChildren(video); return; }
     // Markers the sender pinned on this clip: chips to jump to each moment, and the note shown
