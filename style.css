@@ -350,6 +350,9 @@ main {
 .item-title, .item-meta { display: block; }
 .tile .play-face { position: absolute; inset: 0; display: grid; place-items: center; color: var(--on-bg); }
 .lb-error { display: grid; gap: 10px; justify-items: center; padding: 24px; text-align: center; color: #fff; }
+.tip { margin: 24px 0 0; text-align: center; font-size: 13px; }
+.tip a { color: var(--on-surface-variant); }
+.tip a:hover { color: var(--on-bg); }
 [dir="rtl"] #back svg { transform: scaleX(-1); }
 /* Names keep to the page's side, whichever language they are in. */
 html[dir="ltr"] :is(.item-title, h1, .tech-head .muted) { text-align: left; }

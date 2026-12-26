@@ -72,6 +72,7 @@ const HE = {
   'The syllabus was just updated. Reload the page to see the new version.':
     'תוכנית הלימוד עודכנה הרגע. רעננו את הדף כדי לראות את הגרסה החדשה.',
   'Reload': 'רענון',
+  'Support JutsuNexus: leave a tip with PayPal': 'תמיכה ב-JutsuNexus: השארת טיפ ב-PayPal',
 };
 let ui = 'en';
 
@@ -213,6 +214,7 @@ function sourceName(link) {
 const GOOGLE_API_KEY = 'AIzaSyA6DwiqiYqBY7RsQLrvu5jSf3QDICWAaCE';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
 const VIEWER_URL = 'https://ehudsuryano.github.io/jutsunexus-viewer/';
+const TIP_URL = 'https://paypal.me/ehudsuryano';
 const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.jutsunexus.app';
 const WEB_APP_URL = 'https://ehudsuryano.github.io/jutsunexus-webapp/#/import';
 
@@ -843,7 +845,8 @@ function renderHome(error) {
       h('p', { class: 'small' }, 'Big packages can be too much for a phone browser. Ask for a single technique or group rather than a whole library.')),
     h('div', { class: 'card' },
       h('h2', {}, 'Have the app?'),
-      h('p', {}, 'On Android, open the .zip with JutsuNexus instead to keep it in your own library.')));
+      h('p', {}, 'On Android, open the .zip with JutsuNexus instead to keep it in your own library.')),
+    tipLine());
   wireDrop(drop);
 }
 
@@ -1025,7 +1028,7 @@ function renderGroup(groupId) {
       })
     : null;
   show(search ? pkg.query || '' : '');
-  fill($main, cover, header, search, results, syllabus && atStart ? keepCard() : null);
+  fill($main, cover, header, search, results, syllabus && atStart ? keepCard() : null, syllabus && atStart ? tipLine() : null);
 }
 
 // --- syllabus page (#d1.…) ----------------------------------------------------------------------
@@ -1078,6 +1081,12 @@ function keepCard() {
     h('p', {}, tr('The app is for Android. On an iPhone or a computer, copy this link and paste it under Import in the web app.')),
     h('div', { class: 'row', style: 'margin-top:12px' }, copy,
       h('a', { class: 'btn tonal block', href: WEB_APP_URL, target: '_blank', rel: 'noopener' }, tr('Open the web app'))));
+}
+
+/** The guide website's PayPal line, on the home page and a syllabus's first page. */
+function tipLine() {
+  return h('p', { class: 'tip' },
+    h('a', { href: TIP_URL, target: '_blank', rel: 'noopener noreferrer' }, tr('Support JutsuNexus: leave a tip with PayPal')));
 }
 
 /** A syllabus link that can't be shown: the app and the download still work, so offer both. */
@@ -1192,7 +1201,7 @@ function renderTechnique(t) {
     parts.push(h('p', { class: 'muted small section' }, tr('This package was shared without media.')));
   }
   parts.push(...techniqueSections(t));
-  if (syllabus && atStart) parts.push(syllabusActions(), keepCard());
+  if (syllabus && atStart) parts.push(syllabusActions(), keepCard(), tipLine());
   fill($main, ...parts);
 }
 
