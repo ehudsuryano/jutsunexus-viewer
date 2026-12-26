@@ -213,7 +213,7 @@ function sourceName(link) {
 const GOOGLE_API_KEY = 'AIzaSyA6DwiqiYqBY7RsQLrvu5jSf3QDICWAaCE';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
 const VIEWER_URL = 'https://ehudsuryano.github.io/jutsunexus-viewer/';
-const APP_SITE_URL = 'https://ehudsuryano.github.io/jutsunexus-app/';
+const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.jutsunexus.app';
 const WEB_APP_URL = 'https://ehudsuryano.github.io/jutsunexus-webapp/#/import';
 
 /** The Drive file id in a syllabus link (#d1.<id>) or a Drive share or download link, or null. */
@@ -1070,7 +1070,7 @@ function keepCard() {
     return h('div', { class: 'card add-box' },
       h('h2', {}, tr('Keep this syllabus')),
       h('p', {}, tr('Follow it in the JutsuNexus app to have it offline, get its updates and log your practice.')),
-      h('p', {}, tr('Don’t have the app?'), ' ', h('a', { href: APP_SITE_URL }, tr('Get JutsuNexus'))));
+      h('p', {}, tr('Don’t have the app?'), ' ', h('a', { href: PLAY_URL }, tr('Get JutsuNexus'))));
   }
   const copy = h('button', { class: 'btn tonal block', type: 'button', onclick: () => copyLink(copy, link) }, tr('Copy link'));
   return h('div', { class: 'card add-box' },
