@@ -189,7 +189,7 @@ main {
   border: 0;
   border-radius: var(--radius);
   background: var(--surface);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .item:hover { background: var(--surface-high); }
@@ -326,6 +326,8 @@ main {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* A definite cell: without it a tall video grows past the screen. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 0 0 env(safe-area-inset-bottom);
 }
@@ -340,3 +342,15 @@ main {
 .lb-markers::-webkit-scrollbar { display: none; }
 .lb-mchip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .35); background: transparent; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
 .lb-mchip b { color: var(--primary, #e0454a); font-variant-numeric: tabular-nums; }
+
+/* --- Syllabus page ---------------------------------------------------------------------------- */
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.search { width: 100%; margin-top: 8px; }
+.item-title, .item-meta { display: block; }
+.tile .play-face { position: absolute; inset: 0; display: grid; place-items: center; color: var(--on-bg); }
+.lb-error { display: grid; gap: 10px; justify-items: center; padding: 24px; text-align: center; color: #fff; }
+[dir="rtl"] #back svg { transform: scaleX(-1); }
+/* Names keep to the page's side, whichever language they are in. */
+html[dir="ltr"] :is(.item-title, h1, .tech-head .muted) { text-align: left; }
+html[dir="rtl"] :is(.item-title, h1, .tech-head .muted) { text-align: right; }

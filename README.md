@@ -12,10 +12,18 @@ technique links in any browser, including on an iPhone, without the app.
   anywhere and large videos never have to be copied into memory.
 - **Technique links (`#t1.…`):** the technique's text is inside the link's `#fragment`. Browsers
   never send the fragment to the server, so GitHub Pages never sees it.
+- **Syllabus links (`#d1.<Drive file id>`):** the app's "Send by Drive link" opens here as a page.
+  The package is read through the Google Drive API, straight from the instructor's Drive into the
+  browser: first its index and text, then each photo or video when it is looked at. It is never
+  cached, so the page always shows the version uploaded last.
 - **Links to a package** (`?open=<url>`, GitHub/Dropbox/any host that allows cross-site reads):
-  only the ranges being looked at are fetched, straight from that host into the browser.
-  Google Drive refuses reads from web pages (it returns 403 to any request carrying
-  `Sec-Fetch-Site: cross-site`), so Drive links show download instructions instead.
+  read the same way, only the ranges being looked at.
+
+The Google API key in `app.js` is the web app's. It is public by design: Google accepts it only from
+`ehudsuryano.github.io` (and localhost for testing) and only for the Drive API.
+
+An open package is shown in Hebrew to a Hebrew browser (the `HE` table in `app.js`).
+After changing `app.js` or `style.css`, raise the `?v=` in `index.html`.
 
 ## Files
 

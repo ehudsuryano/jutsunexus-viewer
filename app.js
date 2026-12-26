@@ -11,8 +11,92 @@
  * Technique links carry the technique in the URL fragment (#t1.<data>). Browsers never send the
  * fragment to the server, so the page host never sees it. Format: JSON with short keys → raw
  * DEFLATE → base64url, identical to src/utils/techniqueLink.ts in the app. Change both or neither.
+ *
+ * Syllabus links (#d1.<Drive file id>, the app's "Send by Drive link") open as a page: the package
+ * is read piece by piece from the instructor's Google Drive, always in its current version.
  */
 'use strict';
+
+// --- language ---------------------------------------------------------------------------------
+// An open package is shown in Hebrew to a Hebrew browser; the home page and the hand-over pages
+// are English only. The keys are the English texts.
+
+const HEBREW_BROWSER = /^(he|iw)\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '');
+const HE = {
+  'Opening {name}…': 'פותחים את {name}…',
+  'the syllabus': 'תוכנית הלימוד',
+  'Package': 'חבילה',
+  'Open another': 'פתיחת חבילה אחרת',
+  'Back': 'חזרה',
+  'Technique': 'טכניקה',
+  'Nothing in here.': 'אין כאן כלום.',
+  'exported {date}': 'יוצא בתאריך {date}',
+  'updated {date}': 'עודכן בתאריך {date}',
+  'without media': 'ללא מדיה',
+  'Beginner': 'מתחילים', 'Intermediate': 'בינוני', 'Advanced': 'מתקדם', 'Expert': 'מומחה',
+  'Offense': 'התקפה', 'Defense': 'הגנה', 'Counter': 'התקפת נגד', 'Transition': 'מעבר',
+  'Description': 'תיאור', 'Execution steps': 'שלבי ביצוע', 'Notes': 'הערות', 'Links': 'קישורים',
+  'Media ({n})': 'מדיה ({n})',
+  'This package was shared without media.': 'החבילה שותפה ללא מדיה.',
+  'Missing from package': 'חסר בחבילה',
+  'Video': 'סרטון',
+  'Loading…': 'טוען…',
+  'Loading… {n}%': 'טוען… {n}%',
+  'Try again': 'ניסיון נוסף',
+  'Download {name}': 'הורדת {name}',
+  'Search techniques': 'חיפוש טכניקות',
+  'No techniques found.': 'לא נמצאו טכניקות.',
+  'Follow in JutsuNexus': 'מעקב באפליקציית JutsuNexus',
+  'Share': 'שיתוף',
+  'Link copied': 'הקישור הועתק',
+  'Keep this syllabus': 'לשמור את תוכנית הלימוד',
+  'Follow it in the JutsuNexus app to have it offline, get its updates and log your practice.':
+    'אפשר לעקוב אחריה באפליקציית JutsuNexus: היא זמינה גם בלי אינטרנט, מתעדכנת, ואפשר לתעד בה אימונים.',
+  'Don’t have the app?': 'אין לכם את האפליקציה?',
+  'Get JutsuNexus': 'להורדת JutsuNexus',
+  'The app is for Android. On an iPhone or a computer, copy this link and paste it under Import in the web app.':
+    'האפליקציה מיועדת לאנדרואיד. באייפון או במחשב אפשר להעתיק את הקישור ולהדביק אותו במסך הייבוא של אפליקציית הרשת.',
+  'Copy link': 'העתקת הקישור',
+  'Open the web app': 'לאפליקציית הרשת',
+  'This syllabus couldn’t be opened': 'לא הצלחנו לפתוח את תוכנית הלימוד',
+  'You can still open it in the app, or download the .zip from Google Drive and open it here.':
+    'עדיין אפשר לפתוח אותה באפליקציה, או להוריד את קובץ ה־zip מ־Google Drive ולפתוח אותו כאן.',
+  'Open in Google Drive': 'פתיחה ב־Google Drive',
+  'Open a package': 'פתיחת חבילה',
+  'Couldn’t connect. Check your internet connection and try again.': 'אין חיבור. בדקו את החיבור לאינטרנט ונסו שוב.',
+  'This syllabus is no longer shared, or its link is wrong.': 'תוכנית הלימוד כבר לא משותפת, או שהקישור שגוי.',
+  'This syllabus is not shared with everyone who has the link.': 'תוכנית הלימוד לא משותפת עם כל מי שיש לו את הקישור.',
+  'Google Drive is limiting downloads right now. Wait a while and try again.':
+    'Google Drive מגביל כרגע הורדות. חכו קצת ונסו שוב.',
+  'Google Drive answered with an error ({status}).': 'Google Drive החזיר שגיאה ({status}).',
+  'The syllabus was just updated. Reload the page to see the new version.':
+    'תוכנית הלימוד עודכנה הרגע. רעננו את הדף כדי לראות את הגרסה החדשה.',
+  'Reload': 'רענון',
+};
+let ui = 'en';
+
+function tr(text, vars) {
+  let out = (ui === 'he' && HE[text]) || text;
+  for (const [k, v] of Object.entries(vars || {})) out = out.split(`{${k}}`).join(String(v));
+  return out;
+}
+
+/** "1 group", "3 techniques"… in the page's language. */
+function countOf(n, what) {
+  if (ui === 'he') {
+    const [one, many] = { group: ['תיקייה אחת', 'תיקיות'], technique: ['טכניקה אחת', 'טכניקות'], media: ['פריט מדיה אחד', 'פריטי מדיה'] }[what];
+    return n === 1 ? one : `${n} ${many}`;
+  }
+  return `${n} ${what === 'media' ? 'media' : n === 1 ? what : `${what}s`}`;
+}
+
+function useLanguage(forPackage) {
+  ui = forPackage && HEBREW_BROWSER ? 'he' : 'en';
+  document.documentElement.lang = ui;
+  document.documentElement.dir = ui === 'he' ? 'rtl' : 'ltr';
+  document.getElementById('open-other').textContent = tr('Open another');
+  document.getElementById('back').setAttribute('aria-label', tr('Back'));
+}
 
 // --- tiny DOM helper --------------------------------------------------------------------------
 
@@ -84,12 +168,9 @@ function fileSource(file) {
  * The same link rewriting the app does (src/data/transfer/remotePackage.ts): Drive share links →
  * the usercontent download endpoint, Dropbox → dl=1, GitHub blob → raw.
  *
- * GOOGLE DRIVE CANNOT BE READ FROM A WEB PAGE. Its download endpoint does send
- * Access-Control-Allow-Origin: *, but answers 403 to any request carrying
- * `Sec-Fetch-Site: cross-site` — a header every browser adds and no page can remove (measured
- * 2026-09-29 with curl, header by header, and in Chromium and WebKit). The app is not a browser,
- * so it downloads Drive links fine; here a Drive link gets download instructions instead.
- * raw.githubusercontent.com does allow it, with Range.
+ * Drive's download endpoint answers 403 to any request from a web page (`Sec-Fetch-Site:
+ * cross-site`, measured 2026-09-29), so Drive files are read through the Drive API instead: see
+ * driveSource. raw.githubusercontent.com does allow web pages, with Range.
  */
 function resolveDownloadUrl(input) {
   let url;
@@ -127,18 +208,108 @@ function sourceName(link) {
   }
 }
 
-const DRIVE_MESSAGE =
-  'Google Drive doesn’t let web pages read its files, so a Drive link can’t be opened here directly. ' +
-  'Open the link, tap Download, then come back and tap “Open a package” to pick the downloaded .zip.';
+// Google project "JutsuNexus", the web app's key. Public by design: it ships inside this page. Google
+// accepts it only from ehudsuryano.github.io (and localhost for testing) and only for the Drive API.
+const GOOGLE_API_KEY = 'AIzaSyA6DwiqiYqBY7RsQLrvu5jSf3QDICWAaCE';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
+const VIEWER_URL = 'https://ehudsuryano.github.io/jutsunexus-viewer/';
+const APP_SITE_URL = 'https://ehudsuryano.github.io/jutsunexus-app/';
+const WEB_APP_URL = 'https://ehudsuryano.github.io/jutsunexus-webapp/#/import';
 
-function isDriveLink(url) {
-  return /^https:\/\/drive\.usercontent\.google\.com\//.test(url || '');
+/** The Drive file id in a syllabus link (#d1.<id>) or a Drive share or download link, or null. */
+function driveIdFrom(text) {
+  const own = /#d1\.([A-Za-z0-9_-]{10,})/.exec(text || '');
+  if (own) return own[1];
+  const m = /^https:\/\/drive\.usercontent\.google\.com\/download\?id=([A-Za-z0-9_-]{10,})/.exec(resolveDownloadUrl(text || '') || '');
+  return m ? m[1] : null;
+}
+
+/**
+ * Google sometimes refuses downloads from an internet connection that made many ("automated
+ * queries"). That answer is a page the browser won't let us read, so it looks like no connection:
+ * once Drive has answered for the file (`contents`), a failure while online means this refusal.
+ */
+async function driveFetch(url, init, contents) {
+  let r;
+  try {
+    // no-store: the same link holds a new version after every upload.
+    r = await fetch(url, { cache: 'no-store', ...init });
+  } catch {
+    if (contents && navigator.onLine) throw new Error(tr('Google Drive is limiting downloads right now. Wait a while and try again.'));
+    throw new Error(tr('Couldn’t connect. Check your internet connection and try again.'));
+  }
+  if (r.ok) return r;
+  let reason = '';
+  try { reason = (await r.json()).error.errors[0].reason || ''; } catch { /* no JSON body */ }
+  if (r.status === 404) throw new Error(tr('This syllabus is no longer shared, or its link is wrong.'));
+  if (r.status === 429 || /limit|quota/i.test(reason)) {
+    throw new Error(tr('Google Drive is limiting downloads right now. Wait a while and try again.'));
+  }
+  if (r.status === 401 || r.status === 403) throw new Error(tr('This syllabus is not shared with everyone who has the link.'));
+  throw new Error(tr('Google Drive answered with an error ({status}).', { status: r.status }));
+}
+
+/** Lets at most `max` downloads run at once, so a long list of covers doesn't flood Drive. */
+function limiter(max) {
+  let running = 0;
+  const waiting = [];
+  return async (job) => {
+    if (running >= max) await new Promise((go) => waiting.push(go));
+    else running++;
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next(); // takes over this one's place
+      else running--;
+    }
+  };
+}
+
+/** A package in someone's Google Drive ("Anyone with the link"), read in byte ranges. */
+async function driveSource(fileId) {
+  const file = `${DRIVE_API}/${encodeURIComponent(fileId)}`;
+  const common = `supportsAllDrives=true&key=${GOOGLE_API_KEY}`;
+  const meta = await (await driveFetch(`${file}?fields=name,size&${common}`)).json();
+  const size = Number(meta.size || 0);
+  const slot = limiter(4);
+
+  const read = (start, end, onProgress) => slot(async () => {
+    const r = await driveFetch(`${file}?alt=media&${common}`, { headers: { Range: `bytes=${start}-${end - 1}` } }, true);
+    if (!onProgress || !r.body) return new Uint8Array(await r.arrayBuffer());
+    const out = new Uint8Array(end - start);
+    const reader = r.body.getReader();
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > out.length) throw new Error(tr('The syllabus was just updated. Reload the page to see the new version.'));
+      out.set(value, at);
+      at += value.length;
+      onProgress(at / out.length);
+    }
+    return out.subarray(0, at);
+  });
+
+  const tailStart = Math.max(0, size - 22 - 65535);
+  const tail = await read(tailStart, size);
+  return {
+    name: meta.name || 'JutsuNexus',
+    driveId: fileId,
+    remote: true,
+    size,
+    // The ZIP's index usually sits inside the tail that is already here.
+    read: async (start, end, onProgress) =>
+      start >= tailStart && end <= size ? tail.slice(start - tailStart, end - tailStart) : read(start, end, onProgress),
+    readTail: async () => tail,
+  };
 }
 
 async function urlSource(link) {
   const url = resolveDownloadUrl(link);
   if (!url) throw new Error('That is not a web link.');
-  if (isDriveLink(url)) throw new Error(DRIVE_MESSAGE);
+  const driveId = driveIdFrom(link);
+  if (driveId) return driveSource(driveId);
   const fetchRange = async (range) => {
     let r;
     try {
@@ -239,7 +410,8 @@ async function openZip(src) {
 }
 
 /** A Blob of one entry's contents. For a picked file, STORE entries are zero-copy slices. */
-async function entryBlob(src, entry, type) {
+async function entryBlob(src, entry, type, onProgress) {
+  if (src.remote) return remoteEntryBlob(src, entry, type, onProgress);
   const hb = await src.read(entry.offset, entry.offset + 30);
   const head = new DataView(hb.buffer, hb.byteOffset, hb.byteLength);
   if (head.getUint32(0, true) !== 0x04034b50) throw new Error(`Damaged entry: ${entry.name}`);
@@ -251,6 +423,30 @@ async function entryBlob(src, entry, type) {
     return new Blob([out], { type: type || '' });
   }
   throw new Error(`Unsupported compression in ${entry.name}`);
+}
+
+/**
+ * The same from a Drive file, in one request: the local header's exact length isn't known before
+ * reading it, so a little more is asked for and the contents are cut out of the answer.
+ */
+async function remoteEntryBlob(src, entry, type, onProgress) {
+  const nameLength = new TextEncoder().encode(entry.name).length;
+  const wanted = entry.offset + 30 + nameLength + 256 + entry.compSize;
+  const b = await src.read(entry.offset, Math.min(src.size, wanted), onProgress);
+  const head = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  // The index read earlier no longer matches the file: a new version was uploaded meanwhile.
+  const changed = () => new Error(tr('The syllabus was just updated. Reload the page to see the new version.'));
+  if (b.length < 30 || head.getUint32(0, true) !== 0x04034b50) throw changed();
+  const nameLen = head.getUint16(26, true);
+  if (utf8.decode(b.subarray(30, 30 + nameLen)).replace(/\\/g, '/') !== entry.name) throw changed();
+  const start = 30 + nameLen + head.getUint16(28, true);
+  let data = b.subarray(start, start + entry.compSize);
+  if (data.length < entry.compSize) {
+    data = (await src.read(entry.offset + start, entry.offset + start + entry.compSize, onProgress));
+  }
+  if (entry.method === 8) data = pako.inflateRaw(data);
+  else if (entry.method !== 0) throw new Error(`Unsupported compression in ${entry.name}`);
+  return new Blob([data], { type: type || '' });
 }
 
 // --- H.264 level fix --------------------------------------------------------------------------
@@ -423,16 +619,30 @@ let relabelled = new Map();
 /** URLs replaced by a whole copy, revoked with the rest. */
 let staleUrls = [];
 
-async function urlFor(entryName, type) {
-  if (objectUrls.has(entryName)) return objectUrls.get(entryName);
-  const entry = pkg.entries.get(entryName);
+/** Downloads under way: entry name -> promise of its URL, so a tile and the viewer share one. */
+let pendingUrls = new Map();
+
+function urlFor(entryName, type, onProgress) {
+  if (objectUrls.has(entryName)) return Promise.resolve(objectUrls.get(entryName));
+  if (pendingUrls.has(entryName)) return pendingUrls.get(entryName);
+  const pending = pendingUrls;
+  const job = makeUrl(entryName, type, onProgress).finally(() => pending.delete(entryName));
+  pending.set(entryName, job);
+  return job;
+}
+
+async function makeUrl(entryName, type, onProgress) {
+  const from = pkg;
+  const entry = from.entries.get(entryName);
   if (!entry) return null;
-  let blob = await entryBlob(pkg.source, entry, type);
+  let blob = await entryBlob(from.source, entry, type, onProgress);
+  let fixed = null;
   if (/^video\//.test(type || '')) {
-    const fixed = await relabelledVideo(blob);
-    if (fixed) { blob = fixed; relabelled.set(entryName, fixed); }
+    fixed = await relabelledVideo(blob);
+    if (fixed) blob = fixed;
   }
-  if (objectUrls.has(entryName)) return objectUrls.get(entryName); // a concurrent call got there first
+  if (pkg !== from) return null; // another package was opened meanwhile
+  if (fixed) relabelled.set(entryName, fixed);
   const url = URL.createObjectURL(blob);
   objectUrls.set(entryName, url);
   return url;
@@ -456,6 +666,7 @@ async function wholeCopyUrl(entryName) {
 function releaseUrls() {
   for (const url of objectUrls.values()) URL.revokeObjectURL(url);
   objectUrls = new Map();
+  pendingUrls = new Map();
   relabelled = new Map();
   for (const url of staleUrls) if (url) URL.revokeObjectURL(url);
   staleUrls = [];
@@ -470,9 +681,24 @@ function guessMime(name) {
   }[ext] || '';
 }
 
+/** Counts openings, so one that finishes after the visitor went elsewhere is dropped. */
+let loadCount = 0;
+/** The Drive file being opened, if any. */
+let loadingDriveId = null;
+
+/** Opens a syllabus from Drive. `arrived`: the visitor came by its link, so Back leaves the page. */
+function openDrive(fileId, arrived) {
+  loadingDriveId = fileId;
+  useLanguage(true);
+  return loadPackage(driveSource(fileId), tr('the syllabus'), { driveId: fileId, arrived });
+}
+
 /** `open` is a source, or a promise of one (a link still being resolved). */
-async function loadPackage(open, label) {
-  showLoading(`Opening ${label}…`);
+async function loadPackage(open, label, { driveId = null, arrived = false } = {}) {
+  const turn = ++loadCount;
+  if (!driveId) loadingDriveId = null;
+  useLanguage(true);
+  showLoading(tr('Opening {name}…', { name: label }));
   try {
     const source = await open;
     const entries = await openZip(source);
@@ -503,6 +729,8 @@ async function loadPackage(open, label) {
     for (const list of childTechniques.values()) list.sort(byName);
     for (const [id, list] of mediaByTechnique) mediaByTechnique.set(id, videosFirst(list));
 
+    if (turn !== loadCount) return;
+    loadingDriveId = null;
     releaseUrls();
     pkg = {
       source,
@@ -527,13 +755,24 @@ async function loadPackage(open, label) {
         : roots.length === 1 && rootTechs.length === 0
           ? { view: 'group', id: roots[0].id }
           : { view: 'group', id: null };
+    pkg.start = start;
     // A linked package keeps its link in the address, so the page can be bookmarked or shared.
-    history.pushState(start, '', source.link ? `${location.pathname}?open=${encodeURIComponent(source.link)}` : location.pathname);
+    const address = source.link ? `${location.pathname}?open=${encodeURIComponent(source.link)}` : pageAddress();
+    if (arrived) history.replaceState(start, '', address);
+    else history.pushState(start, '', address);
     render(start);
   } catch (err) {
+    if (turn !== loadCount) return;
+    loadingDriveId = null;
     pkg = null;
-    renderHome(err.message || String(err));
+    if (driveId) renderDriveError(driveId, err.message || String(err));
+    else renderHome(err.message || String(err));
   }
+}
+
+/** The address of the open package: a syllabus keeps its link, so a reload or a bookmark works. */
+function pageAddress() {
+  return pkg && pkg.source.driveId ? `${location.pathname}#d1.${pkg.source.driveId}` : location.pathname;
 }
 
 function push(map, key, value) {
@@ -568,6 +807,7 @@ function setChrome({ back, other }) {
 
 function render(state) {
   window.scrollTo(0, 0);
+  useLanguage(!!pkg && !!state && state.view !== 'link' && state.view !== 'home');
   if (state && state.view === 'link') return renderLink(state.token);
   if (!pkg || !state || state.view === 'home') return renderHome();
   if (state.view === 'technique' && pkg.techniques.has(state.id)) return renderTechnique(pkg.techniques.get(state.id));
@@ -575,6 +815,8 @@ function render(state) {
 }
 
 function renderHome(error) {
+  useLanguage(false);
+  document.title = 'JutsuNexus Viewer';
   setChrome({ back: false, other: false });
   $crumbs.hidden = true;
   const drop = h('div', { class: 'dropzone', id: 'dropzone' },
@@ -594,7 +836,7 @@ function renderHome(error) {
     h('div', { class: 'card' },
       h('h2', {}, 'On an iPhone'),
       h('ol', {},
-        h('li', {}, 'Got a Google Drive link? Open it and tap Download — it lands in Files.'),
+        h('li', {}, 'Got a link? Paste it above.'),
         h('li', {}, 'Got a .zip in WhatsApp or Mail? Open it and tap Share → Save to Files.'),
         h('li', {}, 'Come back here, tap “Open a package” and pick it in Files.'),
         h('li', {}, 'Don’t tap the .zip inside the Files app first — iOS unzips it into a folder, and a folder can’t be opened here.')),
@@ -616,12 +858,13 @@ function linkForm() {
     if (!value) return;
     const token = /(t1\.[A-Za-z0-9_-]+)/.exec(value);
     if (token) { location.hash = token[1]; return; }
+    const driveId = driveIdFrom(value);
+    if (driveId) { openDrive(driveId, false); return; }
     loadPackage(urlSource(value), sourceName(resolveDownloadUrl(value) || value));
   };
   return h('form', { class: 'card link-form', onsubmit: submit },
     h('h2', {}, 'Got a link?'),
-    h('p', {}, 'Paste a link to a package on GitHub, Dropbox or another open web address. Only the parts you look at are downloaded.'),
-    h('p', { class: 'small' }, 'A Google Drive link? Drive blocks web pages from reading it: open the link, tap Download, then use “Open a package” below.'),
+    h('p', {}, 'Paste a link to a package on Google Drive, GitHub, Dropbox or another open web address. Only the parts you look at are downloaded.'),
     h('div', { class: 'link-row' }, input, h('button', { class: 'btn', type: 'submit' }, 'Open')));
 }
 
@@ -645,24 +888,27 @@ function crumbsFor(groupId, leaf) {
     chain.unshift(g);
     id = pkg.parentOf(g);
   }
-  const parts = [h('button', { type: 'button', onclick: () => go({ view: 'group', id: null }) }, 'Package')];
+  // A syllabus that is one folder starts at that folder, so nothing is shown above it.
+  const parts = pkg.source.driveId && pkg.start.id != null
+    ? []
+    : [h('button', { type: 'button', onclick: () => go({ view: 'group', id: null }) }, tr('Package'))];
   chain.forEach((g, i) => {
-    parts.push(h('span', { 'aria-hidden': 'true' }, '›'));
+    if (parts.length) parts.push(h('span', { 'aria-hidden': 'true' }, '›'));
     const isLast = i === chain.length - 1 && !leaf;
     parts.push(isLast
-      ? h('span', { class: 'current' }, g.name)
-      : h('button', { type: 'button', onclick: () => go({ view: 'group', id: g.id }) }, g.name));
+      ? h('span', { class: 'current', dir: 'auto' }, g.name)
+      : h('button', { type: 'button', dir: 'auto', onclick: () => go({ view: 'group', id: g.id }) }, g.name));
   });
   if (leaf) {
-    parts.push(h('span', { 'aria-hidden': 'true' }, '›'));
-    parts.push(h('span', { class: 'current' }, leaf));
+    if (parts.length) parts.push(h('span', { 'aria-hidden': 'true' }, '›'));
+    parts.push(h('span', { class: 'current', dir: 'auto' }, leaf));
   }
   $crumbs.replaceChildren(...parts);
-  $crumbs.hidden = false;
+  $crumbs.hidden = parts.length < 2;
 }
 
 function go(state) {
-  history.pushState(state, '', location.pathname);
+  history.pushState(state, '', pageAddress());
   render(state);
 }
 
@@ -675,58 +921,181 @@ function countTechniques(groupId) {
 function thumbFor(coverEntry, kind) {
   const box = h('span', { class: `thumb ${kind}` }, icon(kind === 'group' ? 'folder' : 'technique', 28));
   if (coverEntry) {
-    urlFor(coverEntry, guessMime(coverEntry)).then((url) => {
+    whenSeen(box, () => urlFor(coverEntry, guessMime(coverEntry)).then((url) => {
       if (url) box.replaceChildren(h('img', { src: url, alt: '', loading: 'lazy' }));
-    }).catch(() => {});
+    }).catch(() => {}));
   }
   return box;
 }
 
+/** Runs `load` now for a local file; for a linked one, when the element comes near the screen. */
+function whenSeen(el, load) {
+  if (!pkg.source.remote || !('IntersectionObserver' in window)) { load(); return; }
+  const observer = new IntersectionObserver((seen) => {
+    if (!seen.some((x) => x.isIntersecting)) return;
+    observer.disconnect();
+    load();
+  }, { rootMargin: '200px' });
+  observer.observe(el);
+}
+
+function groupRow(g) {
+  const sub = (pkg.childGroups.get(g.id) || []).length;
+  return h('button', { class: 'item', type: 'button', onclick: () => go({ view: 'group', id: g.id }) },
+    thumbFor(g.coverEntry, 'group'),
+    h('span', { class: 'item-body' },
+      h('span', { class: 'item-title', dir: 'auto' }, g.name),
+      h('span', { class: 'item-meta' }, `${countOf(sub, 'group')} • ${countOf(countTechniques(g.id), 'technique')}`)));
+}
+
+function techniqueRow(t) {
+  const count = (pkg.mediaByTechnique.get(t.id) || []).length;
+  return h('button', { class: 'item', type: 'button', onclick: () => go({ view: 'technique', id: t.id }) },
+    thumbFor(t.coverEntry, 'technique'),
+    h('span', { class: 'item-body' },
+      h('span', { class: 'item-title', dir: 'auto' }, t.name),
+      h('span', { class: 'item-meta' },
+        [tr('Technique'), count > 0 ? countOf(count, 'media') : null, t.position || null].filter(Boolean).join(' • ')),
+      difficultyBar(t.difficulty)));
+}
+
+function matchingTechniques(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return [...pkg.techniques.values()]
+    .filter((t) => {
+      const text = [t.name, t.position, t.description, ...(t.tags || [])].filter(Boolean).join(' ').toLowerCase();
+      return words.every((w) => text.includes(w));
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
 function renderGroup(groupId) {
-  setChrome({ back: groupId != null, other: true });
+  const atStart = pkg.start.view === 'group' && pkg.start.id === groupId;
+  const syllabus = !!pkg.source.driveId;
+  setChrome({ back: groupId != null && !(syllabus && atStart), other: !syllabus });
   crumbsFor(groupId);
   const group = groupId != null ? pkg.groups.get(groupId) : null;
   const groups = pkg.childGroups.get(groupId) || [];
   const techniques = pkg.childTechniques.get(groupId) || [];
   const m = pkg.manifest;
+  const packageName = pkg.name.replace(/\.zip$/i, '').replace(/_/g, ' ');
+  if (syllabus) document.title = `${group ? group.name : packageName} · JutsuNexus`;
 
-  const header = group
-    ? h('div', { class: 'tech-head' },
-        h('h1', {}, group.name),
-        group.description ? h('p', { class: 'muted' }, group.description) : null,
-        tagChips(group.tags))
-    : h('div', { class: 'tech-head' },
-        h('h1', {}, pkg.name.replace(/\.zip$/i, '').replace(/_/g, ' ')),
-        h('p', { class: 'pkg-summary' },
-          `${m.groupCount ?? 0} groups • ${m.techniqueCount ?? 0} techniques • ${m.mediaCount ?? 0} media` +
-          (m.exportedAt ? ` • exported ${new Date(m.exportedAt).toLocaleDateString()}` : '') +
-          (m.includesMedia === false ? ' • without media' : '')));
+  const date = m.exportedAt ? new Date(m.exportedAt).toLocaleDateString(ui === 'he' ? 'he' : undefined) : null;
+  const summary = h('p', { class: 'pkg-summary' }, [
+    // The syllabus's own folder isn't one of the groups inside it.
+    countOf(Math.max(0, pkg.groups.size - (group ? 1 : 0)), 'group'),
+    countOf(pkg.techniques.size, 'technique'),
+    countOf(m.mediaCount ?? 0, 'media'),
+    date ? tr(syllabus ? 'updated {date}' : 'exported {date}', { date }) : null,
+    m.includesMedia === false ? tr('without media') : null,
+  ].filter(Boolean).join(' • '));
 
-  const list = h('div', { class: 'list' },
-    groups.map((g) => {
-      const sub = (pkg.childGroups.get(g.id) || []).length;
-      const tech = countTechniques(g.id);
-      return h('button', { class: 'item', type: 'button', onclick: () => go({ view: 'group', id: g.id }) },
-        thumbFor(g.coverEntry, 'group'),
-        h('span', { class: 'item-body' },
-          h('span', { class: 'item-title' }, g.name),
-          h('span', { class: 'item-meta' },
-            `${sub} ${sub === 1 ? 'group' : 'groups'} • ${tech} ${tech === 1 ? 'technique' : 'techniques'}`)));
-    }),
-    techniques.map((t) => {
-      const count = (pkg.mediaByTechnique.get(t.id) || []).length;
-      return h('button', { class: 'item', type: 'button', onclick: () => go({ view: 'technique', id: t.id }) },
-        thumbFor(t.coverEntry, 'technique'),
-        h('span', { class: 'item-body' },
-          h('span', { class: 'item-title' }, t.name),
-          h('span', { class: 'item-meta' },
-            ['Technique', count > 0 ? `${count} media` : null, t.position || null].filter(Boolean).join(' • ')),
-          difficultyBar(t.difficulty)));
-    }));
+  const cover = group && atStart && group.coverEntry ? h('img', { class: 'cover', alt: '' }) : null;
+  if (cover) {
+    urlFor(group.coverEntry, guessMime(group.coverEntry))
+      .then((u) => { if (u) cover.src = u; else cover.remove(); }).catch(() => cover.remove());
+  }
+  const header = h('div', { class: 'tech-head' },
+    h('h1', { dir: 'auto' }, group ? group.name : packageName),
+    !group || (syllabus && atStart) ? summary : null,
+    group && group.description ? h('p', { class: 'muted pre', dir: 'auto' }, group.description) : null,
+    group ? tagChips(group.tags) : null,
+    syllabus && atStart ? syllabusActions() : null);
 
-  const empty = groups.length === 0 && techniques.length === 0
-    ? h('p', { class: 'empty' }, 'Nothing in here.') : null;
-  fill($main, header, empty || list);
+  const results = h('div', {});
+  const show = (query) => {
+    if (query.trim()) {
+      const found = matchingTechniques(query);
+      fill(results, found.length
+        ? h('div', { class: 'list' }, found.map(techniqueRow))
+        : h('p', { class: 'empty' }, tr('No techniques found.')));
+      return;
+    }
+    fill(results, groups.length === 0 && techniques.length === 0
+      ? h('p', { class: 'empty' }, tr('Nothing in here.'))
+      : h('div', { class: 'list' }, groups.map(groupRow), techniques.map(techniqueRow)));
+  };
+  // Searches the whole package, so only on its first page. What was typed survives going back.
+  const search = atStart && pkg.techniques.size > 5
+    ? h('input', {
+        type: 'search', class: 'link-input search', autocomplete: 'off', value: pkg.query || null,
+        placeholder: tr('Search techniques'), 'aria-label': tr('Search techniques'),
+        oninput: (e) => { pkg.query = e.target.value; show(pkg.query); },
+      })
+    : null;
+  show(search ? pkg.query || '' : '');
+  fill($main, cover, header, search, results, syllabus && atStart ? keepCard() : null);
+}
+
+// --- syllabus page (#d1.…) ----------------------------------------------------------------------
+
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+
+/** The syllabus's one permanent link, whatever page of it is open. */
+function syllabusLink(fileId) {
+  return `${VIEWER_URL}#d1.${fileId}`;
+}
+
+function openInApp(fileId) {
+  return `jutsunexus://open?url=${encodeURIComponent(syllabusLink(fileId))}`;
+}
+
+async function copyLink(button, link) {
+  try {
+    await navigator.clipboard.writeText(link);
+    button.textContent = tr('Link copied');
+  } catch {
+    window.prompt('', link);
+  }
+}
+
+function syllabusActions() {
+  const link = syllabusLink(pkg.source.driveId);
+  const share = h('button', {
+    class: 'btn tonal', type: 'button',
+    onclick: () => {
+      if (navigator.share) navigator.share({ title: document.title, url: link }).catch(() => {});
+      else copyLink(share, link);
+    },
+  }, tr('Share'));
+  return h('div', { class: 'actions' },
+    IS_ANDROID ? h('a', { class: 'btn', href: openInApp(pkg.source.driveId) }, tr('Follow in JutsuNexus')) : null,
+    share);
+}
+
+function keepCard() {
+  const link = syllabusLink(pkg.source.driveId);
+  if (IS_ANDROID) {
+    return h('div', { class: 'card add-box' },
+      h('h2', {}, tr('Keep this syllabus')),
+      h('p', {}, tr('Follow it in the JutsuNexus app to have it offline, get its updates and log your practice.')),
+      h('p', {}, tr('Don’t have the app?'), ' ', h('a', { href: APP_SITE_URL }, tr('Get JutsuNexus'))));
+  }
+  const copy = h('button', { class: 'btn tonal block', type: 'button', onclick: () => copyLink(copy, link) }, tr('Copy link'));
+  return h('div', { class: 'card add-box' },
+    h('h2', {}, tr('Keep this syllabus')),
+    h('p', {}, tr('The app is for Android. On an iPhone or a computer, copy this link and paste it under Import in the web app.')),
+    h('div', { class: 'row', style: 'margin-top:12px' }, copy,
+      h('a', { class: 'btn tonal block', href: WEB_APP_URL, target: '_blank', rel: 'noopener' }, tr('Open the web app'))));
+}
+
+/** A syllabus link that can't be shown: the app and the download still work, so offer both. */
+function renderDriveError(fileId, message) {
+  useLanguage(true);
+  setChrome({ back: false, other: false });
+  $crumbs.hidden = true;
+  document.title = 'JutsuNexus';
+  fill($main,
+    h('div', { class: 'card error-box' },
+      h('h2', {}, tr('This syllabus couldn’t be opened')),
+      h('p', {}, message),
+      h('p', {}, tr('You can still open it in the app, or download the .zip from Google Drive and open it here.')),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => openDrive(fileId, true) }, tr('Try again')),
+        IS_ANDROID ? h('a', { class: 'btn tonal', href: openInApp(fileId) }, tr('Follow in JutsuNexus')) : null,
+        h('a', { class: 'btn tonal', href: `https://drive.google.com/file/d/${fileId}/view`, target: '_blank', rel: 'noopener' }, tr('Open in Google Drive')),
+        h('button', { class: 'btn tonal', type: 'button', onclick: () => $fileInput.click() }, tr('Open a package')))));
 }
 
 const DIFFICULTY = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3, EXPERT: 4 };
@@ -736,14 +1105,14 @@ const CLASSIFICATION = { OFFENSE: 'Offense', DEFENSE: 'Defense', COUNTER: 'Count
 function difficultyBar(d, withLabel) {
   const level = DIFFICULTY[d];
   if (!level) return null;
-  return h('span', { class: 'difficulty', title: DIFFICULTY_LABEL[d] },
+  return h('span', { class: 'difficulty', title: tr(DIFFICULTY_LABEL[d]) },
     [1, 2, 3, 4].map((i) => h('i', { class: i <= level ? 'on' : '' })),
-    withLabel ? h('span', { style: 'margin-left:6px' }, DIFFICULTY_LABEL[d]) : null);
+    withLabel ? h('span', { style: 'margin-inline-start:6px' }, tr(DIFFICULTY_LABEL[d])) : null);
 }
 
 function tagChips(tags) {
   if (!tags || tags.length === 0) return null;
-  return h('div', { class: 'chips' }, tags.map((t) => h('span', { class: 'chip' }, t)));
+  return h('div', { class: 'chips' }, tags.map((t) => h('span', { class: 'chip', dir: 'auto' }, t)));
 }
 
 function formatDuration(ms) {
@@ -771,14 +1140,14 @@ function linkTitle(l) {
 /** The text part of a technique, shared by package techniques and technique links. */
 function techniqueSections(t) {
   const out = [];
-  if (t.description) out.push(section('Description', h('p', {}, t.description)));
+  if (t.description) out.push(section(tr('Description'), h('p', { dir: 'auto' }, t.description)));
   if (t.steps && t.steps.length) {
-    out.push(section('Execution steps',
-      h('ol', { class: 'steps' }, t.steps.map((s, i) => h('li', {}, h('span', { class: 'n' }, i + 1), h('span', {}, s))))));
+    out.push(section(tr('Execution steps'),
+      h('ol', { class: 'steps' }, t.steps.map((s, i) => h('li', {}, h('span', { class: 'n' }, i + 1), h('span', { dir: 'auto' }, s))))));
   }
-  if (t.notes) out.push(section('Notes', h('p', {}, t.notes)));
+  if (t.notes) out.push(section(tr('Notes'), h('p', { dir: 'auto' }, t.notes)));
   if (t.links && t.links.length) {
-    out.push(section('Links', h('div', { class: 'links' }, t.links.map((l) => {
+    out.push(section(tr('Links'), h('div', { class: 'links' }, t.links.map((l) => {
       const href = safeHref(l.url);
       const yt = isYouTube(l.url);
       return h(href ? 'a' : 'div', { class: `link${yt ? ' yt' : ''}`, href, target: '_blank', rel: 'noopener noreferrer' },
@@ -795,31 +1164,35 @@ function section(title, body) {
 
 function techniqueHead(t) {
   const meta = [
-    CLASSIFICATION[t.classification] || null,
+    CLASSIFICATION[t.classification] ? tr(CLASSIFICATION[t.classification]) : null,
     t.position || null,
   ].filter(Boolean);
   return h('div', { class: 'tech-head' },
-    h('h1', {}, t.name),
+    h('h1', { dir: 'auto' }, t.name),
     h('div', { class: 'meta-row' }, meta.map((m) => h('span', {}, m)), difficultyBar(t.difficulty, true)),
     tagChips(t.tags));
 }
 
 function renderTechnique(t) {
-  setChrome({ back: true, other: true });
+  const syllabus = !!pkg.source.driveId;
+  const atStart = pkg.start.view === 'technique';
+  setChrome({ back: !(syllabus && atStart), other: !syllabus });
   crumbsFor(pkg.groupOf(t), t.name);
+  if (syllabus) document.title = `${t.name} · JutsuNexus`;
   const media = pkg.mediaByTechnique.get(t.id) || [];
 
   const cover = t.coverEntry ? h('img', { class: 'cover', alt: '' }) : null;
-  if (cover) urlFor(t.coverEntry, guessMime(t.coverEntry)).then((u) => { if (u) cover.src = u; else cover.remove(); });
+  if (cover) urlFor(t.coverEntry, guessMime(t.coverEntry)).then((u) => { if (u) cover.src = u; else cover.remove(); }).catch(() => cover.remove());
 
   const parts = [cover, techniqueHead(t)];
   if (media.length > 0) {
-    parts.push(section(`Media (${media.length})`, h('div', { class: 'media-grid' },
+    parts.push(section(tr('Media ({n})', { n: media.length }), h('div', { class: 'media-grid' },
       media.map((m, i) => mediaTile(m, () => openLightbox(media, i))))));
   } else if (pkg.manifest.includesMedia === false) {
-    parts.push(h('p', { class: 'muted small section' }, 'This package was shared without media.'));
+    parts.push(h('p', { class: 'muted small section' }, tr('This package was shared without media.')));
   }
   parts.push(...techniqueSections(t));
+  if (syllabus && atStart) parts.push(syllabusActions(), keepCard());
   fill($main, ...parts);
 }
 
@@ -827,17 +1200,23 @@ function mediaTile(m, onOpen) {
   const tile = h('button', { class: 'tile', type: 'button', 'aria-label': m.fileName, onclick: onOpen });
   const type = m.mimeType || guessMime(m.fileName);
   if (!pkg.entries.has(m.zipEntry)) {
-    tile.append(h('span', { class: 'doc' }, 'Missing from package'));
+    tile.append(h('span', { class: 'doc' }, tr('Missing from package')));
     tile.disabled = true;
     return tile;
   }
   if (m.type === 'IMAGE') {
-    urlFor(m.zipEntry, type).then((u) => u && tile.prepend(h('img', { src: u, alt: '', loading: 'lazy' })));
+    whenSeen(tile, () => urlFor(m.zipEntry, type)
+      .then((u) => u && tile.prepend(h('img', { src: u, alt: '', loading: 'lazy' }))).catch(() => {}));
   } else if (m.type === 'VIDEO') {
-    // "#t=0.1" makes Safari paint a first frame instead of a black box.
-    urlFor(m.zipEntry, type).then((u) => u && tile.prepend(
-      h('video', { src: `${u}#t=0.1`, muted: true, playsinline: true, preload: 'metadata' })));
-    tile.append(h('span', { class: 'badge' }, icon('play', 12), formatDuration(m.durationMs) || 'Video'));
+    if (pkg.source.remote && !objectUrls.has(m.zipEntry)) {
+      // A frame would mean downloading the whole clip, so a linked one loads only when opened.
+      tile.append(h('span', { class: 'play-face' }, icon('play', 36)));
+    } else {
+      // "#t=0.1" makes Safari paint a first frame instead of a black box.
+      urlFor(m.zipEntry, type).then((u) => u && tile.prepend(
+        h('video', { src: `${u}#t=0.1`, muted: true, playsinline: true, preload: 'metadata' }))).catch(() => {});
+    }
+    tile.append(h('span', { class: 'badge' }, icon('play', 12), formatDuration(m.durationMs) || tr('Video')));
   } else {
     tile.append(h('span', { class: 'doc' }, icon('doc', 28), h('br'), m.fileName));
   }
@@ -869,15 +1248,33 @@ const $caption = document.getElementById('lightbox-caption');
 let lightboxItems = [];
 let lightboxIndex = 0;
 
+/** Counts what the lightbox was asked to show, so a slow download can't replace a later choice. */
+let lightboxTurn = 0;
+
 async function showLightboxItem() {
+  const turn = ++lightboxTurn;
   const m = lightboxItems[lightboxIndex];
   const type = m.mimeType || guessMime(m.fileName);
   $caption.textContent = `${lightboxIndex + 1}/${lightboxItems.length} · ${m.fileName}`;
   document.getElementById('lightbox-prev').hidden = lightboxItems.length < 2;
   document.getElementById('lightbox-next').hidden = lightboxItems.length < 2;
-  $stage.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
-  const url = await urlFor(m.zipEntry, type);
-  if (!url) { $stage.replaceChildren(h('p', { class: 'muted' }, 'Missing from package')); return; }
+  const status = h('p', { class: 'muted' }, tr('Loading…'));
+  $stage.replaceChildren(status);
+  let url;
+  try {
+    url = await urlFor(m.zipEntry, type, (part) => {
+      status.textContent = tr('Loading… {n}%', { n: Math.min(100, Math.round(part * 100)) });
+    });
+  } catch (err) {
+    if (turn !== lightboxTurn) return;
+    $stage.replaceChildren(h('div', { class: 'lb-error' },
+      h('p', {}, err.message || String(err)),
+      h('button', { class: 'btn', type: 'button', onclick: showLightboxItem }, tr('Try again')),
+      h('button', { class: 'btn tonal', type: 'button', onclick: () => location.reload() }, tr('Reload'))));
+    return;
+  }
+  if (turn !== lightboxTurn) return;
+  if (!url) { $stage.replaceChildren(h('p', { class: 'muted' }, tr('Missing from package'))); return; }
   if (m.type === 'VIDEO') {
     const video = h('video', { src: url, controls: true, playsinline: true, autoplay: true });
     video.addEventListener('error', async () => {
@@ -910,7 +1307,7 @@ async function showLightboxItem() {
   } else if (m.type === 'IMAGE') {
     $stage.replaceChildren(h('img', { src: url, alt: m.fileName }));
   } else {
-    $stage.replaceChildren(h('a', { class: 'btn', href: url, download: m.fileName }, `Download ${m.fileName}`));
+    $stage.replaceChildren(h('a', { class: 'btn', href: url, download: m.fileName }, tr('Download {name}', { name: m.fileName })));
   }
 }
 
@@ -923,6 +1320,7 @@ function openLightbox(items, index) {
 }
 
 function closeLightbox() {
+  lightboxTurn++;
   $lightbox.hidden = true;
   $stage.replaceChildren();
   document.body.style.overflow = '';
@@ -984,6 +1382,7 @@ function decodeTechniqueToken(token) {
  * straight from the sender's phone; the code stays in the fragment, which browsers never send.
  */
 function renderDirectLink(code) {
+  useLanguage(false);
   setChrome({ back: false, other: false });
   $crumbs.hidden = true;
   document.title = 'Techniques for you · JutsuNexus';
@@ -1001,30 +1400,8 @@ function renderDirectLink(code) {
       h('a', { href: 'https://ehudsuryano.github.io/jutsunexus-app/' }, 'Get the latest JutsuNexus'), '.'));
 }
 
-/**
- * A link from the app's "Send by Drive link". The file is in the sender's Google Drive, which won't
- * let a web page read it, so this hands the whole address to the app, which reads the file id back
- * out of it and can subscribe to it.
- */
-function renderDriveLink() {
-  setChrome({ back: false, other: false });
-  $crumbs.hidden = true;
-  document.title = 'Techniques for you · JutsuNexus';
-  const isAndroid = /Android/i.test(navigator.userAgent);
-  fill($main,
-    h('div', { class: 'card add-box' },
-      h('h2', {}, 'Someone shared techniques with you'),
-      h('p', {}, isAndroid
-        ? 'Open this in JutsuNexus 1.4 or newer to add it to your library, or subscribe to get their updates.'
-        : 'This opens in the JutsuNexus app, which is Android only. Open this link on an Android phone.'),
-      isAndroid ? h('div', { class: 'row', style: 'margin-top:12px' },
-        h('a', { class: 'btn block', href: `jutsunexus://open?url=${encodeURIComponent(location.href)}` }, 'Open in JutsuNexus')) : null),
-    h('p', { class: 'section' },
-      'Don’t have the app, or nothing happens? ',
-      h('a', { href: 'https://ehudsuryano.github.io/jutsunexus-app/' }, 'Get the latest JutsuNexus'), '.'));
-}
-
 function renderLink(token) {
+  useLanguage(false);
   setChrome({ back: false, other: false });
   $crumbs.hidden = true;
   let t;
@@ -1072,12 +1449,15 @@ $back.addEventListener('click', () => history.back());
 document.getElementById('home-link').addEventListener('click', (e) => {
   e.preventDefault();
   history.pushState({ view: 'home' }, '', location.pathname);
+  loadCount++; // drops a package still opening
+  loadingDriveId = null;
   pkg = null;
   releaseUrls();
   renderHome();
 });
 window.addEventListener('popstate', (e) => {
   if (!$lightbox.hidden) closeLightbox();
+  if (location.hash.startsWith('#d1.')) { boot(); return; }
   render(e.state);
 });
 window.addEventListener('hashchange', boot);
@@ -1085,7 +1465,12 @@ window.addEventListener('hashchange', boot);
 function boot() {
   const drive = /^#?d1\.([A-Za-z0-9_-]{10,})$/.exec(location.hash);
   if (drive) {
-    renderDriveLink();
+    if (pkg && pkg.source.driveId === drive[1]) {
+      render(history.state || pkg.start);
+    } else if (loadingDriveId !== drive[1]) {
+      pkg = null;
+      openDrive(drive[1], true);
+    }
     return;
   }
   const direct = /^#?s1\.([0-9a-f]{64})$/.exec(location.hash);
@@ -1100,7 +1485,9 @@ function boot() {
   } else {
     document.title = 'JutsuNexus Viewer';
     const open = new URLSearchParams(location.search).get('open');
-    if (open && !pkg) {
+    if (open && !pkg && driveIdFrom(open)) {
+      openDrive(driveIdFrom(open), true);
+    } else if (open && !pkg) {
       loadPackage(urlSource(open), sourceName(resolveDownloadUrl(open) || open));
     } else {
       render(pkg ? history.state : null);
